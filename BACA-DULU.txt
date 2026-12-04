@@ -1,0 +1,48 @@
+PABRIK LISENSI - NFSU2 NOS Lite v1.7.1  (tanpa server)
+=========================================================
+
+ISI PAKET: pabrik-lisensi.html  (alat untuk penjual. JANGAN dibagikan ke siapa pun)
+
+LANGKAH PERTAMA KALI (sekali saja)
+1. Buka pabrik-lisensi.html di Chrome/Edge LAPTOP (klik dua kali). Di iPhone biasanya ribet.
+2. Kartu 1: tekan "Buat kunci baru". LANGSUNG salin "Cadangan kunci rahasia" dan simpan
+   di tempat aman (catatan pribadi/password manager). Kalau hilang, kamu tidak bisa lagi
+   membuat kode untuk ZIP yang sudah dijual.
+3. Kartu 2: tekan "Bangun & unduh ZIP". File NFSU2-NOS-Lite-v1.7.1-BERLISENSI.zip
+   itulah produk yang kamu jual/kirim. Hanya file ini yang boleh keluar dari tanganmu.
+
+TES SENDIRI DULU (wajib sebelum jualan)
+4. Import ZIP berlisensi ke Orion, buka nfsu2.xyz, ketuk logo NOS.
+   Harusnya muncul "Perangkat belum aktif" + Device ID.
+5. Salin Device ID, tempel di Kartu 3 pabrik, tekan "Buat kode", salin kode.
+6. Tempel kode di panel NOS, tekan Aktifkan. Panel cheat harus muncul.
+7. Tutup-buka Orion: harus tetap aktif tanpa input ulang.
+
+ALUR JUALAN
+- Pembeli install ZIP -> kirim Device ID -> bayar -> kamu buat kode (Kartu 3) -> kirim kode.
+- Kode hanya cocok untuk Device ID itu. ZIP yang diteruskan ke orang lain tampil
+  "belum aktif" karena Device ID-nya beda.
+- Pindah HP / hapus lalu pasang ulang ekstensi = Device ID baru. Tentukan kebijakan
+  (misal 1x ganti perangkat gratis) dan catat lewat riwayat di Kartu 3.
+- Masa berlaku: isi jumlah hari untuk sewa, 0 untuk selamanya.
+
+CATATAN JUJUR
+- Ini penghalang untuk orang yang cuma meneruskan file, bukan benteng. Orang yang
+  paham JavaScript bisa membongkar ekstensi dan membuang pengecekan lisensi.
+- Jangan ganti kunci setelah ada yang beli: semua pembeli lama harus pasang ZIP baru.
+- Pastikan kamu berhak menjual kode dasarnya (trainer asli v1.5.1).
+
+UPDATE TRAINER (tanpa minta ulang ke pembuat)
+- Kartu 2 "Update trainer": upload ZIP trainer baru (yang belum berlisensi).
+  Pabrik memeriksa isinya (file lengkap, penanda kunci ada, sintaks benar).
+  Kalau lolos, trainer diganti. Kalau ditolak, muncul alasannya.
+- Setelah itu tekan "Bangun & unduh ZIP" di kartu 3. ZIP baru sudah pakai trainer itu.
+- "Kembalikan versi sebelumnya" membatalkan update terakhir.
+- Pembeli tetap harus install ulang ZIP baru secara manual. Cek apakah Device ID
+  mereka berubah setelah install ulang (lihat catatan Device ID di atas).
+
+BISA DIPAKAI DARI HP / FILE LOKAL
+- Pabrik sekarang nggak butuh https atau crypto.subtle. Bisa dibuka langsung dari file
+  di iPhone atau Android, dan kode lisensi tetap valid untuk trainer yang sudah ada.
+- Tetap jaga cadangan kunci. Di HP, penyimpanan browser lebih gampang hilang.
+- Setelah pindah ke HP, coba buat satu kode uji dan pastikan trainer menerimanya.

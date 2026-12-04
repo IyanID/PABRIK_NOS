@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pabrik Lisensi NFSU2 NOS Lite</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;padding:14px;background:#0d0d0b;color:#e8e6cf;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;max-width:640px;margin:auto}
+h1{font-size:20px;margin:6px 0 2px;color:#d2ea3a;font-style:italic}
+.sub{color:#9b9985;font-size:13px;margin-bottom:14px}
+.card{border:2px solid #d6d4a2;border-radius:12px;padding:12px;margin:0 0 14px;background:#15150f}
+h2{font-size:15px;margin:0 0 8px;color:#d6d4a2}
+button{width:100%;padding:12px;margin:6px 0 0;border-radius:8px;border:1px solid #a8c93a;background:#2f4716;color:#d2ea3a;font:700 15px inherit;font-family:inherit}
+button.sec{background:#2a2a27;border-color:#6f6e52;color:#e8e6cf}
+button.warn{background:#3a1d16;border-color:#c0644a;color:#f0a58f}
+input,textarea{width:100%;padding:10px;border-radius:8px;border:1px solid #6f6e52;background:#1b1b18;color:#e8e6cf;font:14px ui-monospace,Menlo,monospace;margin-top:6px}
+textarea{min-height:84px}
+label{font-size:13px;color:#bdbba4;display:block;margin-top:8px}
+.ok{color:#d2ea3a}.bad{color:#e8836b}.warnc{color:#e3c653}
+.note{font-size:12.5px;color:#9b9985;margin-top:6px}
+.banner{padding:10px;border-radius:8px;margin-bottom:12px;background:#3a1d16;border:1px solid #c0644a;color:#f0a58f;display:none}
+.log{font:12px ui-monospace,Menlo,monospace;color:#bdbba4;white-space:pre-wrap;max-height:160px;overflow:auto;margin-top:6px}
+a.dl{display:block;margin-top:8px;color:#d2ea3a;word-break:break-all}
+</style></head><body>
+<h1>Pabrik Lisensi</h1>
+<div class="sub">NFSU2 NOS Lite · kunci 1 perangkat · tanpa server</div>
+<div class="banner" id="secbanner">Halaman ini butuh "secure context" supaya enkripsi jalan. Buka lewat Chrome/Edge di laptop, atau taruh di hosting https (mis. GitHub Pages). Tombol di bawah tidak akan berfungsi sebelum itu.</div>
+
+<div class="card">
+  <h2>1. Kunci penjual</h2>
+  <div id="keystate" class="note">Memeriksa…</div>
+  <button id="btnGen">Buat kunci baru</button>
+  <div id="backupBox" style="display:none">
+    <label>CADANGAN KUNCI RAHASIA (simpan di tempat aman, jangan dibagikan!)</label>
+    <textarea id="backup" readonly></textarea>
+    <button class="sec" id="btnCopyBackup">Salin cadangan</button>
+  </div>
+  <label>Pulihkan dari cadangan (kalau pindah browser/perangkat)</label>
+  <textarea id="restore" placeholder="Tempel cadangan kunci di sini"></textarea>
+  <button class="sec" id="btnRestore">Pulihkan kunci</button>
+  <div class="note">Kunci hanya dibuat SEKALI. Kalau hilang dan nggak ada cadangan, kode lisensi baru tidak bisa dibuat untuk ekstensi yang sudah terlanjur dijual. Kalau ganti kunci, semua pembeli lama harus install ulang ekstensi baru.</div>
+</div>
+
+<div class="card">
+  <h2>2. Update trainer</h2>
+  <div id="tplstate" class="note">Memeriksa…</div>
+  <label>Upload ZIP trainer baru (belum berlisensi)</label>
+  <input id="upfile" type="file" accept=".zip,application/zip">
+  <button class="sec" id="btnUndo" style="display:none">Kembalikan versi sebelumnya</button>
+  <div class="note">Pembeli belum berubah sampai kamu bangun ZIP baru di kartu 3. Versi sebelumnya disimpan otomatis.</div>
+</div>
+
+<div class="card">
+  <h2>3. Bangun ekstensi untuk pembeli</h2>
+  <div class="note">Hasilnya ZIP yang sudah ditanami kunci publik kamu. Inilah yang kamu jual/kirim ke pembeli.</div>
+  <button id="btnBuild">Bangun &amp; unduh ZIP</button>
+  <div id="buildout"></div>
+</div>
+
+<div class="card">
+  <h2>4. Buat kode lisensi</h2>
+  <label>Device ID dari pembeli</label>
+  <input id="devid" placeholder="NOS-ABCD-EFGH-JKLM" autocapitalize="characters" autocomplete="off" spellcheck="false">
+  <label>Masa berlaku (hari, 0 = selamanya)</label>
+  <input id="days" type="number" inputmode="numeric" value="0" min="0">
+  <button id="btnLic">Buat kode</button>
+  <div id="licout" style="display:none">
+    <label>KODE LISENSI (kirim ke pembeli)</label>
+    <textarea id="code" readonly></textarea>
+    <button class="sec" id="btnCopyCode">Salin kode</button>
+  </div>
+  <div class="note">Satu kode hanya cocok untuk Device ID itu. Riwayat kode yang pernah kamu buat (di perangkat ini):</div>
+  <div class="log" id="log">(kosong)</div>
+</div>
+
+<script>
+// ===== Inti pabrik lisensi (murni logika, tanpa DOM) =====
+const PF = (() => {
+  const enc = new TextEncoder();
+  const b64u = bytes => {
+    let s = ""; for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  };
+  const ALG = { name: "ECDSA", namedCurve: "P-256" };
+  const SIGN = { name: "ECDSA", hash: "SHA-256" };
+
+  const genKeyPair = async () => {
+    const kp = await crypto.subtle.generateKey(ALG, true, ["sign", "verify"]);
+    const priv = await crypto.subtle.exportKey("jwk", kp.privateKey);
+    const pub = await crypto.subtle.exportKey("jwk", kp.publicKey);
+    return { priv, pub: { kty: pub.kty, crv: pub.crv, x: pub.x, y: pub.y, ext: true } };
+  };
+  const ID_RE = /^NOS-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+  const normId = s => (s || "").trim().toUpperCase().replace(/\s+/g, "");
+  // days = 0 -> selamanya
+  const makeLicense = async (priv, deviceId, days) => {
+    const id = normId(deviceId);
+    if (!ID_RE.test(id)) throw new Error("Format Device ID salah (contoh: NOS-ABCD-EFGH-JKLM)");
+    const exp = days > 0 ? Math.floor(Date.now() / 1000) + Math.round(days * 86400) : 0;
+    const key = await crypto.subtle.importKey("jwk", priv, ALG, false, ["sign"]);
+    const sig = new Uint8Array(await crypto.subtle.sign(SIGN, key, enc.encode("NOSLITE1|" + id + "|" + exp)));
+    return { code: "NL1." + exp + "." + b64u(sig), id, exp };
+  };
+
+  // ---- ZIP (tanpa kompresi) ----
+  const crcTable = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+    return t;
+  })();
+  const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = crcTable[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  const dosTime = d => ({
+    time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1),
+    date: ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()
+  });
+  const makeZip = files => {
+    const parts = [], central = [];
+    let offset = 0;
+    const dt = dosTime(new Date());
+    for (const f of files) {
+      const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+      const lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+      lh.setUint16(10, dt.time, true); lh.setUint16(12, dt.date, true); lh.setUint32(14, crc, true);
+      lh.setUint32(18, size, true); lh.setUint32(22, size, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+      parts.push(new Uint8Array(lh.buffer), name, f.data);
+      const ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+      ch.setUint16(10, 0, true); ch.setUint16(12, dt.time, true); ch.setUint16(14, dt.date, true); ch.setUint32(16, crc, true);
+      ch.setUint32(20, size, true); ch.setUint32(24, size, true); ch.setUint16(28, name.length, true);
+      ch.setUint32(42, offset, true);
+      central.push(new Uint8Array(ch.buffer), name);
+      offset += 30 + name.length + size;
+    }
+    const cdSize = central.reduce((s, c) => s + c.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+    end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: "application/zip" });
+  };
+
+  // template: { "manifest.json": "teks", ... } ; kunci publik ditanam ke trainer.js
+  const MARK = "const PUBLIC_KEY = null; /*__PUBLIC_KEY__*/";
+  const buildExtension = (template, pub) => {
+    const t = template["trainer.js"];
+    if (!t.includes(MARK)) throw new Error("Penanda kunci publik tidak ditemukan di trainer.js");
+    const files = [];
+    for (const name of Object.keys(template)) {
+      let text = template[name];
+      if (name === "trainer.js") text = text.replace(MARK, "const PUBLIC_KEY = " + JSON.stringify(pub) + ";");
+      files.push({ name, data: enc.encode(text) });
+    }
+    return makeZip(files);
+  };
+  return { genKeyPair, makeLicense, makeZip, buildExtension, normId, ID_RE, b64u };
+})();
+
+// ===== Kripto murni JS: SHA-256 + ECDSA P-256 (dipakai saat crypto.subtle tidak tersedia) =====
+const PURE = (() => {
+const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+const H0 = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+const P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn;
+const N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const GX = 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n;
+const GY = 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n;
+const mod = (a, m) => { const r = a % m; return r < 0n ? r + m : r; };
+const mpow = (b, e, m) => { let r = 1n; b = mod(b, m); while (e > 0n) { if (e & 1n) r = r * b % m; b = b * b % m; e >>= 1n; } return r; };
+const inv = (a, m) => mpow(a, m - 2n, m);
+const toBig = u8 => { let h = ""; for (const b of u8) h += b.toString(16).padStart(2, "0"); return h ? BigInt("0x" + h) : 0n; };
+const toBytes = (n, len = 32) => { const h = n.toString(16).padStart(len * 2, "0"); const a = new Uint8Array(len); for (let i = 0; i < len; i++) a[i] = parseInt(h.substr(i * 2, 2), 16); return a; };
+const b64uEnc = u8 => { let s = ""; for (const b of u8) s += String.fromCharCode(b); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const b64uDec = str => { let t = str.replace(/-/g, "+").replace(/_/g, "/"); while (t.length % 4) t += "="; const bin = atob(t), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; };
+const add = (p, q) => {
+  if (!p) return q; if (!q) return p;
+  let l;
+  if (p.x === q.x) { if (mod(p.y + q.y, P) === 0n) return null; l = mod((3n * p.x * p.x - 3n) * inv(2n * p.y, P), P); }
+  else l = mod((q.y - p.y) * inv(mod(q.x - p.x, P), P), P);
+  const x = mod(l * l - p.x - q.x, P);
+  return { x, y: mod(l * (p.x - x) - p.y, P) };
+};
+const mul = (k, p) => { let r = null, a = p; while (k > 0n) { if (k & 1n) r = add(r, a); a = add(a, a); k >>= 1n; } return r; };
+const rndScalar = () => { const r = new Uint8Array(32); crypto.getRandomValues(r); return mod(toBig(r), N - 1n) + 1n; };
+const sha256 = msg => {
+  const l = msg.length, bits = l * 8;
+  const padLen = ((l + 9 + 63) >> 6) << 6;
+  const buf = new Uint8Array(padLen);
+  buf.set(msg); buf[l] = 0x80;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(padLen - 8, Math.floor(bits / 4294967296)); dv.setUint32(padLen - 4, bits >>> 0);
+  const H = H0.slice(), W = new Uint32Array(64);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < padLen; off += 64) {
+    for (let i = 0; i < 16; i++) W[i] = dv.getUint32(off + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(W[i - 15], 7) ^ rotr(W[i - 15], 18) ^ (W[i - 15] >>> 3);
+      const s1 = rotr(W[i - 2], 17) ^ rotr(W[i - 2], 19) ^ (W[i - 2] >>> 10);
+      W[i] = (W[i - 16] + s0 + W[i - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + K[i] + W[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  const out = new Uint8Array(32), odv = new DataView(out.buffer);
+  H.forEach((v, i) => odv.setUint32(i * 4, v));
+  return out;
+};
+const G = { x: GX, y: GY };
+const genKeyPair = () => {
+  const d = rndScalar(), Q = mul(d, G);
+  const x = b64uEnc(toBytes(Q.x)), y = b64uEnc(toBytes(Q.y));
+  return { priv: { kty: "EC", crv: "P-256", d: b64uEnc(toBytes(d)), x, y, ext: true }, pub: { kty: "EC", crv: "P-256", x, y, ext: true } };
+};
+const sign = (dBytes, msg) => {
+  const d = toBig(dBytes), z = toBig(sha256(msg)) % N;
+  for (;;) {
+    const k = rndScalar();
+    const R = mul(k, G);
+    const r = mod(R.x, N); if (r === 0n) continue;
+    const s = mod(inv(k, N) * mod(z + r * d, N), N); if (s === 0n) continue;
+    const out = new Uint8Array(64); out.set(toBytes(r), 0); out.set(toBytes(s), 32); return out;
+  }
+};
+const verify = (pub, msg, sig) => {
+  if (sig.length !== 64) return false;
+  const Q = { x: toBig(b64uDec(pub.x)), y: toBig(b64uDec(pub.y)) };
+  const r = toBig(sig.subarray(0, 32)), s = toBig(sig.subarray(32));
+  if (r <= 0n || r >= N || s <= 0n || s >= N) return false;
+  const z = toBig(sha256(msg)) % N, w = inv(s, N);
+  const R = add(mul(mod(z * w, N), G), mul(mod(r * w, N), Q));
+  return !!R && mod(R.x, N) === r;
+};
+return { sha256, genKeyPair, sign, verify, b64uEnc, b64uDec, toBig };
+})();
+
+// Jalur utama sekarang murni JS (berjalan di mana saja, termasuk file lokal/HP tanpa https)
+PF.genKeyPair = async () => PURE.genKeyPair();
+PF.makeLicense = async (priv, deviceId, days) => {
+  const id = PF.normId(deviceId);
+  if (!PF.ID_RE.test(id)) throw new Error("Format Device ID salah (contoh: NOS-ABCD-EFGH-JKLM)");
+  const exp = days > 0 ? Math.floor(Date.now() / 1000) + Math.round(days * 86400) : 0;
+  const sig = PURE.sign(PURE.b64uDec(priv.d), new TextEncoder().encode("NOSLITE1|" + id + "|" + exp));
+  return { code: "NL1." + exp + "." + PF.b64u(sig), id, exp };
+};
+if (typeof module !== "undefined") module.exports = PF;
+
+</script>
+<script>
+const DEFAULT_TEMPLATE = {"manifest.json": "{\n  \"manifest_version\": 3,\n  \"name\": \"NFSU2 NOS Lite\",\n  \"version\": \"1.7.1\",\n  \"description\": \"NOS Lite untuk NFSU2: Auto Refill, Unlimited, Boost, dan slider energi km/h.\",\n  \"browser_specific_settings\": {\n    \"gecko\": { \"id\": \"nfsu2-nos-lite@local\" }\n  },\n  \"permissions\": [\"storage\"],\n  \"host_permissions\": [\n    \"*://nfsu2.xyz/*\",\n    \"*://*.nfsu2.xyz/*\",\n    \"*://nfsu.xyz/*\",\n    \"*://*.nfsu.xyz/*\"\n  ],\n  \"content_scripts\": [\n    {\n      \"matches\": [\"*://nfsu2.xyz/*\", \"*://*.nfsu2.xyz/*\", \"*://nfsu.xyz/*\", \"*://*.nfsu.xyz/*\"],\n      \"js\": [\"trainer.js\"],\n      \"run_at\": \"document_start\",\n      \"all_frames\": true,\n      \"world\": \"MAIN\"\n    },\n    {\n      \"matches\": [\"*://nfsu2.xyz/*\", \"*://*.nfsu2.xyz/*\", \"*://nfsu.xyz/*\", \"*://*.nfsu.xyz/*\"],\n      \"js\": [\"content.js\"],\n      \"run_at\": \"document_start\",\n      \"all_frames\": true\n    }\n  ],\n  \"web_accessible_resources\": [\n    {\n      \"resources\": [\"trainer.js\"],\n      \"matches\": [\"*://nfsu2.xyz/*\", \"*://*.nfsu2.xyz/*\", \"*://nfsu.xyz/*\", \"*://*.nfsu.xyz/*\"]\n    }\n  ],\n  \"action\": {\n    \"default_popup\": \"popup.html\",\n    \"default_title\": \"NFSU2 NOS Lite\"\n  }\n}\n", "content.js": "// Loader cadangan (isolated world).\n// Jalur utama: manifest \"world\":\"MAIN\" menjalankan trainer.js langsung di halaman.\n// Kalau browser mengabaikan \"world\":\"MAIN\", trainer.js yang jalan di isolated world\n// akan mengenali dirinya sendiri dan diam (tidak memasang penanda). Loader ini lalu\n// mencoba menyuntik trainer.js ke dunia halaman lewat beberapa cara berurutan.\n(() => {\n  \"use strict\";\n  if (window.__nosLiteLoader) return;\n  window.__nosLiteLoader = true;\n\n  const api = (typeof browser !== \"undefined\" && browser.runtime) ? browser : chrome;\n  const url = () => api.runtime.getURL(\"trainer.js\");\n  const MARK = \"data-nos-lite\";\n  const ok = () => document.documentElement && document.documentElement.getAttribute(MARK) === \"main\";\n  const host = () => document.head || document.documentElement;\n  const wait = ms => new Promise(r => setTimeout(r, ms));\n\n  // ---- Broker lisensi: simpan Device ID & kode lisensi di penyimpanan EKSTENSI (tidak ikut terhapus saat hapus data situs,\n  //      dan sama untuk nfsu2.xyz maupun nfsu.xyz). trainer.js (dunia halaman) bicara lewat CustomEvent. ----\n  const A = \"ABCDEFGHJKLMNPQRSTUVWXYZ23456789\";\n  const newId = () => {\n    const r = crypto.getRandomValues(new Uint8Array(12));\n    let t = \"\";\n    for (let i = 0; i < 12; i++) { if (i && i % 4 === 0) t += \"-\"; t += A[r[i] % A.length]; }\n    return \"NOS-\" + t;\n  };\n  const sGet = async keys => {\n    try {\n      const l = api.storage && api.storage.local; if (!l) throw 0;\n      let r = l.get(keys);\n      r = (r && r.then) ? await r : await new Promise(res => l.get(keys, res));\n      return r || {};\n    } catch (_) {\n      const o = {}; for (const k of keys) { try { const v = localStorage.getItem(\"nosx_\" + k); if (v) o[k] = v; } catch (__) {} } return o;\n    }\n  };\n  const sSet = async obj => {\n    try {\n      const l = api.storage && api.storage.local; if (!l) throw 0;\n      const r = l.set(obj);\n      if (r && r.then) await r; else await new Promise(res => l.set(obj, res));\n    } catch (_) { for (const k in obj) { try { localStorage.setItem(\"nosx_\" + k, obj[k]); } catch (__) {} } }\n  };\n  document.addEventListener(\"nos-lite-req\", async e => {\n    let m; try { m = JSON.parse(e.detail); } catch (_) { return; }\n    const out = { k: m.k };\n    try {\n      if (m.op === \"get\") {\n        const v = await sGet([\"nosDev\", \"nosLic\"]);\n        let id = v.nosDev;\n        if (!id && window === window.top) { id = newId(); await sSet({ nosDev: id }); }   // hanya frame atas yang boleh membuat ID\n        out.id = id || \"\"; out.code = v.nosLic || \"\";\n      } else if (m.op === \"setlic\" && typeof m.code === \"string\") {\n        await sSet({ nosLic: m.code.slice(0, 200) }); out.ok = true;\n      }\n    } catch (_) {}\n    document.dispatchEvent(new CustomEvent(\"nos-lite-res\", { detail: JSON.stringify(out) }));\n  });\n\n  const viaSrc = () => new Promise(res => {\n    const s = document.createElement(\"script\");\n    s.src = url();\n    s.onload = () => { s.remove(); res(true); };\n    s.onerror = () => { s.remove(); res(false); };\n    host().appendChild(s);\n  });\n  const viaInline = async () => {\n    const code = await (await fetch(url())).text();\n    const s = document.createElement(\"script\");\n    s.textContent = code;\n    host().appendChild(s);\n    s.remove();\n    return true;\n  };\n  const viaBlob = async () => {\n    const code = await (await fetch(url())).text();\n    const b = URL.createObjectURL(new Blob([code], { type: \"text/javascript\" }));\n    return new Promise(res => {\n      const s = document.createElement(\"script\");\n      s.src = b;\n      s.onload = () => { s.remove(); res(true); };\n      s.onerror = () => { s.remove(); res(false); };\n      host().appendChild(s);\n    });\n  };\n\n  const fail = () => {\n    console.error(\"[NOS Lite] Gagal masuk ke konteks halaman (world MAIN tidak didukung dan injeksi diblokir CSP).\");\n    if (window !== window.top) return;\n    const d = document.createElement(\"div\");\n    d.textContent = \"NOS Lite: gagal masuk ke konteks halaman (diblokir). Memori game tidak bisa ditangkap.\";\n    d.style.cssText = \"position:fixed;left:8px;bottom:8px;z-index:2147483647;background:#7f1d1d;color:#fff;font:12px sans-serif;padding:6px 10px;border-radius:6px;max-width:80vw\";\n    (document.body || document.documentElement).appendChild(d);\n    setTimeout(() => d.remove(), 12000);\n  };\n\n  (async () => {\n    await wait(1200);                       // beri waktu jalur MAIN\n    if (ok()) return;\n    for (const step of [viaSrc, viaInline, viaBlob]) {\n      try { await step(); } catch (_) {}\n      await wait(500);\n      if (ok()) return;\n    }\n    fail();\n  })();\n})();\n", "trainer.js": "(() => {\n  \"use strict\";\n  // ---- Guard: hanya jalan di dunia halaman (MAIN), satu kali per frame ----\n  const MARK = \"data-nos-lite\";\n  const isolated = !!(globalThis.browser && globalThis.browser.runtime && globalThis.browser.runtime.getURL) ||\n                   !!(globalThis.chrome && globalThis.chrome.runtime && globalThis.chrome.runtime.getURL);\n  if (isolated) return;                       // isolated world: biarkan content.js menyuntik ulang\n  const root = document.documentElement;\n  if (!root || root.getAttribute(MARK)) return;\n  root.setAttribute(MARK, \"main\");\n\n  // ================= MEMORY BRIDGE (hook pasif, hanya membaca) =================\n  const cands = [], installed = [], errors = [];\n  const stats = { gpu: 0, gl: 0, wasm: 0, maxSeen: 0 };\n  let lastBuf = null, onCapture = null;\n\n  const remember = (buffer, source) => {\n    try {\n      if (!buffer || buffer === lastBuf) return;\n      const len = buffer.byteLength;\n      if (len > stats.maxSeen) stats.maxSeen = len;\n      if (len < 16 * 1024 * 1024) return;\n      const tag = Object.prototype.toString.call(buffer);\n      if (tag !== \"[object SharedArrayBuffer]\" && tag !== \"[object ArrayBuffer]\") return;\n      lastBuf = buffer;\n      if (cands.some(x => x.memory.buffer === buffer)) return;\n      cands.unshift({ memory: { buffer }, source });\n      if (cands.length > 4) cands.pop();\n      if (onCapture) onCapture();\n    } catch (_) {}\n  };\n  const bufOf = d => { try { return ArrayBuffer.isView(d) ? d.buffer : d; } catch (_) { return null; } };\n\n  const wrapFn = (obj, name, label, after) => {\n    try {\n      const d = obj && Object.getOwnPropertyDescriptor(obj, name);\n      if (!d || typeof d.value !== \"function\") return;\n      const orig = d.value;\n      const wrapped = function (...a) {\n        const r = Reflect.apply(orig, this, a);\n        try { after(a, r); } catch (_) {}\n        return r;\n      };\n      Object.defineProperty(obj, name, { ...d, value: wrapped });\n      installed.push(label + \".\" + name);\n    } catch (e) { errors.push(name + \": \" + e); }\n  };\n\n  // 1) WebGPU (jalur asli v1.5.1)\n  const gq = globalThis.GPUQueue && GPUQueue.prototype;\n  wrapFn(gq, \"writeBuffer\", \"GPU\", a => { stats.gpu++; remember(bufOf(a[2]), \"WebGPU.writeBuffer\"); });\n  wrapFn(gq, \"writeTexture\", \"GPU\", a => { stats.gpu++; remember(bufOf(a[1]), \"WebGPU.writeTexture\"); });\n\n  // 2) WebGL (cadangan, kalau Orion/iOS tidak punya WebGPU)\n  const glScan = name => (a) => {\n    stats.gl++;\n    for (const x of a) if (x && typeof x === \"object\" && ArrayBuffer.isView(x)) { remember(x.buffer, \"WebGL.\" + name); break; }\n  };\n  for (const C of [globalThis.WebGLRenderingContext, globalThis.WebGL2RenderingContext]) {\n    const p = C && C.prototype;\n    for (const n of [\"bufferData\", \"bufferSubData\", \"texImage2D\", \"texSubImage2D\", \"texImage3D\", \"texSubImage3D\"])\n      wrapFn(p, n, C === globalThis.WebGL2RenderingContext ? \"GL2\" : \"GL\", glScan(n));\n  }\n\n  // 3) WebAssembly.Memory (cadangan: langsung dari memori wasm)\n  const WA = globalThis.WebAssembly;\n  if (WA && WA.Memory) {\n    const OM = WA.Memory;\n    try {\n      const d = Object.getOwnPropertyDescriptor(OM.prototype, \"buffer\");\n      if (d && d.get) {\n        const og = d.get;\n        Object.defineProperty(OM.prototype, \"buffer\", {\n          ...d,\n          get() { const b = Reflect.apply(og, this, []); stats.wasm++; remember(b, \"WASM.Memory.buffer\"); return b; }\n        });\n        installed.push(\"WASM.Memory.buffer\");\n      }\n    } catch (e) { errors.push(\"Memory.buffer: \" + e); }\n    const scanImports = imp => {\n      try { for (const ns of Object.values(imp || {})) for (const v of Object.values(ns || {})) if (v instanceof OM) remember(v.buffer, \"WASM.import\"); } catch (_) {}\n    };\n    const scanInst = i => {\n      try { const m = i && i.exports && Object.values(i.exports).find(v => v instanceof OM); if (m) remember(m.buffer, \"WASM.export\"); } catch (_) {}\n    };\n    for (const n of [\"instantiate\", \"instantiateStreaming\"])\n      wrapFn(WA, n, \"WASM\", (a, r) => {\n        scanImports(a[1]);\n        Promise.resolve(r).then(x => scanInst(x && x.instance ? x.instance : x)).catch(() => {});\n      });\n    try {\n      const OI = WA.Instance;\n      WA.Instance = new Proxy(OI, {\n        construct(t, args, nt) { const i = Reflect.construct(t, args, nt); scanImports(args[1]); scanInst(i); return i; }\n      });\n      installed.push(\"WASM.Instance\");\n    } catch (e) { errors.push(\"Instance: \" + e); }\n  }\n\n  // ================= LOGIKA GAME (disalin dari trainer asli) =================\n  const PLAYER_BASES = [0xD00000, 0x8900AC];\n  const CAR_NOS = 0x40;\n  const G_GAMEMODE = 0x00850078, G_CAREER = 0x0085AD40, CAREER_BANK = 0x7134, MAX_BANK = 999999999;\n  const G_TICK = 0x86518C;\n  const viewCache = new WeakMap();\n  let buf = null, u = null, f32 = null, activeBase = 0, memorySource = \"\", lastCar = 0;\n  let upAvg = null;\n\n  const ptr = (p, bytes, size) => p >= 0x10000 && !(p & 3) && p + bytes <= size;\n  const FAIL = (dbg, n) => { if (dbg) dbg.step = n; return 0; };\n  const carAt = (base, views, dbg) => {\n    const { buffer, words, floats } = views;\n    const size = buffer.byteLength;\n    if (!ptr(base, 8, size)) return FAIL(dbg, 1);\n    const p = words[base >>> 2];\n    if (!ptr(p, 8, size)) return FAIL(dbg, 2);\n    const anchor = words[(p + 4) >>> 2];\n    if (!ptr(anchor, 0x500, size)) return FAIL(dbg, 3);\n    const racer = words[(anchor + 0x1C) >>> 2];\n    if (!ptr(racer, 0x20, size)) return FAIL(dbg, 4);\n    const c = words[racer >>> 2];\n    if (!ptr(c, 0x500, size) || words[(c + 0x1C) >>> 2] !== racer) return FAIL(dbg, 5);\n    if (!words[c >>> 2] || words[c >>> 2] !== words[anchor >>> 2]) return FAIL(dbg, 6);\n    for (const off of [0x60, 0x64, 0x68]) {\n      const real = floats[(c + off) >>> 2], ref = floats[(anchor + off) >>> 2];\n      if (!Number.isFinite(real) || !Number.isFinite(ref) || Math.abs(real) > 1e7 || Math.abs(real - ref) > 20) return FAIL(dbg, 7);\n    }\n    const upLen = Math.hypot(...[0xB0, 0xB4, 0xB8].map(off => floats[(c + off) >>> 2]));\n    if (!(upLen > 0.5 && upLen < 1.5)) return FAIL(dbg, 8);\n    const physics = words[(c + 0x3C) >>> 2];\n    if (!ptr(physics, 0x6C, size) || !ptr(words[(physics + 0x68) >>> 2], 0x300, size)) return FAIL(dbg, 9);\n    return c;\n  };\n\n  let lastFail = [];\n  const get = () => {\n    lastFail = [];\n    for (const cand of cands) {\n      try {\n        const buffer = cand.memory.buffer;\n        if (!buffer || buffer.byteLength < 16 * 1024 * 1024) continue;\n        let views = viewCache.get(buffer);\n        if (!views) {\n          views = { buffer, words: new Uint32Array(buffer), floats: new Float32Array(buffer) };\n          viewCache.set(buffer, views);\n        }\n        for (const base of PLAYER_BASES) {\n          const dbg = { step: 0 };\n          const c = carAt(base, views, dbg);\n          if (!c) { lastFail.push([base, dbg.step]); continue; }\n          if (buf !== buffer) { buf = buffer; u = new Int32Array(buffer); f32 = views.floats; }\n          activeBase = base; memorySource = cand.source; lastCar = c;\n          return { u, f32, c };\n        }\n      } catch (_) {}\n    }\n    buf = u = f32 = null; activeBase = 0; lastCar = 0;\n    return null;\n  };\n\n  const getMaxNos = (u, c) => {\n    const n = c + CAR_NOS;\n    let f = u[(n + 0x414) >> 2];\n    if (!f || f === 0x7fffffff || f <= 0) { f = 40000; u[(n + 0x414) >> 2] = f; }\n    return f;\n  };\n  const rbOf = (u, c) => { const b = u[(c + 0x3C) >> 2]; return b ? u[(b + 0x68) >> 2] : 0; };\n  const velOf = (u, f32, c) => {\n    const rb = rbOf(u, c);\n    return rb ? [f32[(rb + 0xA0) >> 2], f32[(rb + 0xA4) >> 2], f32[(rb + 0xA8) >> 2]]\n              : [f32[(c + 0x70) >> 2], f32[(c + 0x74) >> 2], f32[(c + 0x78) >> 2]];\n  };\n  const speedOf = (u, f32, c) => Math.hypot(...velOf(u, f32, c));\n  const massOf = (u, f32, c) => {\n    const ti = u[(c + 0xC) >> 2], m = ti ? f32[(ti + 0x220) >> 2] : 0;\n    return m > 0.3 && m < 20 ? m : 1.4;\n  };\n  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];\n  const horiz = (v, w) => { const d = dot(v, w); return [v[0] - d * w[0], v[1] - d * w[1], v[2] - d * w[2]]; };\n  const wUpVec = () => {\n    if (!upAvg) return [0, 1, 0];\n    const a = upAvg.map(Math.abs);\n    const i = a[0] >= a[1] && a[0] >= a[2] ? 0 : a[1] >= a[2] ? 1 : 2;\n    const v = [0, 0, 0]; v[i] = 1; return v;\n  };\n  const hspeedOf = (u, f32, c) => Math.hypot(...horiz(velOf(u, f32, c), wUpVec()));\n\n  // ---- Tambah Uang (offset & batas dari trainer asli; hanya mode Karier) ----\n  let toastMsg = \"\", toastUntil = 0;\n  const say = m => { toastMsg = m; toastUntil = performance.now() + 4000; };\n  const addMoney = () => {\n    if (!S.master || !licensed) return;\n    const g = get();\n    if (!g) return say(\"Game belum terhubung\");\n    if ((g.u[G_GAMEMODE >> 2] & 1) === 0) return say(\"Hanya bisa di mode Karier\");\n    const a = G_CAREER + CAREER_BANK;\n    if (a + 4 > buf.byteLength) return say(\"Data karier tidak ketemu\");\n    g.u[a >> 2] = MAX_BANK;\n    say(\"Uang: $\" + (g.u[a >> 2] >>> 0).toLocaleString(\"id-ID\"));\n  };\n\n  // ---- Cari Mobil: scan area DATA game (0-128 MiB) dulu. Membaca SELURUH memori (1280 MiB) memaksa iOS menyediakan memori\n  //      untuk halaman yang belum pernah dipakai game -> halaman dimatikan iOS. Scan penuh hanya kalau diminta. ----\n  let scanState = null, scanDeepNext = false;\n  const SCAN_SAFE_END = 128 * 1024 * 1024;\n  const scanForCar = () => {\n    if (scanState) return;\n    const cand = cands.find(x => x.memory.buffer && x.memory.buffer.byteLength >= 16 * 1024 * 1024);\n    if (!cand) return say(\"Memori belum ketangkap\");\n    const buffer = cand.memory.buffer, size = buffer.byteLength;\n    let views = viewCache.get(buffer);\n    if (!views) { views = { buffer, words: new Uint32Array(buffer), floats: new Float32Array(buffer) }; viewCache.set(buffer, views); }\n    const deep = scanDeepNext; scanDeepNext = false;\n    const start = (deep ? SCAN_SAFE_END : 0x10000) >> 2, end = (Math.min(deep ? size : SCAN_SAFE_END, size) - 8) >> 2;\n    scanState = { views, deep, start, pos: start, end, hits: [] };\n    const run = () => {\n      const st = scanState; if (!st) return;\n      const { words } = st.views;\n      const stop = Math.min(st.end, st.pos + 500000);          // potongan kecil supaya game tetap lancar\n      for (; st.pos < stop; st.pos++) {\n        const p = words[st.pos];\n        if (p < 0x10000 || (p & 3) || p + 8 > size) continue;\n        const a = st.pos * 4, c = carAt(a, st.views);\n        if (c && !st.hits.some(h => h.c === c)) st.hits.push({ a, c });\n        if (st.hits.length >= 6) { st.pos = st.end; break; }\n      }\n      if (st.pos < st.end) return void setTimeout(run, 4);\n      scanState = null;\n      if (!st.hits.length) {\n        if (!st.deep && size > SCAN_SAFE_END) { scanDeepNext = true; return say(\"Tidak ketemu di area data. Pastikan di free roam. Tekan lagi = scan penuh (berisiko)\"); }\n        return say(\"Scan selesai: mobil tidak ketemu (struktur game berubah?)\");\n      }\n      for (const h of st.hits.slice().reverse()) if (!PLAYER_BASES.includes(h.a)) PLAYER_BASES.unshift(h.a);\n      save(\"nfsu2NosLiteBases\", PLAYER_BASES.slice(0, 4));\n      say(\"Ketemu \" + st.hits.length + \" mobil: \" + st.hits.slice(0, 3).map(h => \"0x\" + h.a.toString(16)).join(\" \"));\n    };\n    run();\n  };\n\n  // ---- Lepas Batas Speed (eksperimen): cari float 200.0 (m/s = 720 km/h) / 40000.0 (kuadratnya)\n  //      di struct mobil, rigidbody, dan tuning; naikkan jadi 2x. Bisa dikembalikan (toggle OFF). ----\n  const LIMITS = [[200, 400], [40000, 160000]];\n  let patched = [], patchedFor = 0, limText = \"\";\n  const restoreLimit = () => {\n    try { if (f32) for (const p of patched) if (f32[p.i] === p.to) f32[p.i] = p.orig; } catch (_) {}\n    patched = []; patchedFor = 0; limText = \"\";\n  };\n  const applyLimit = (u, f32, c) => {\n    restoreLimit();\n    const size = buf.byteLength, regions = [[\"c\", c, 0x600]];\n    const rb = rbOf(u, c); if (rb > 0x10000 && rb + 0x300 <= size) regions.push([\"rb\", rb, 0x300]);\n    const ti = u[(c + 0xC) >> 2]; if (ti > 0x10000 && ti + 0x400 <= size) regions.push([\"ti\", ti, 0x400]);\n    const names = [];\n    for (const [name, base, len] of regions)\n      for (let o = 0; o < len; o += 4) {\n        const v = f32[(base + o) >> 2];\n        for (const [from, to] of LIMITS)\n          if (v === from) { patched.push({ i: (base + o) >> 2, orig: v, to }); f32[(base + o) >> 2] = to; names.push(name + \"+\" + o.toString(16)); }\n      }\n    patchedFor = c;\n    limText = patched.length ? \"Batas: \" + patched.length + \" lokasi (\" + names.slice(0, 5).join(\" \") + \")\" : \"Batas: tidak ketemu\";\n  };\n\n  // ================= PENGATURAN =================\n  const KMH_MIN = 50, KMH_MAX = 2000, KMH_STEP = 50;\n  const load = k => { try { return JSON.parse(localStorage.getItem(k) || \"null\"); } catch (_) { return null; } };\n  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };\n  const S = Object.assign({ master: true, refill: false, unl: false, boost: false, kmh: 100, limit: false }, load(\"nfsu2NosLiteCfg\") || {});\n  const snapKmh = v => Math.max(KMH_MIN, Math.min(KMH_MAX, Math.round((+v || 100) / KMH_STEP) * KMH_STEP));\n  S.kmh = snapKmh(S.kmh);\n  const persist = () => save(\"nfsu2NosLiteCfg\", S);\n  for (const b of (load(\"nfsu2NosLiteBases\") || []).slice().reverse()) if (Number.isInteger(b) && !PLAYER_BASES.includes(b)) PLAYER_BASES.unshift(b);\n\n  // ================= LISENSI 1 PERANGKAT (aktif hanya jika PUBLIC_KEY diisi oleh pabrik-lisensi) =================\n  const PUBLIC_KEY = null; /*__PUBLIC_KEY__*/\n  const LICENSE_REQUIRED = PUBLIC_KEY !== null;\n  let licensed = !LICENSE_REQUIRED, licExp = 0, devId = \"\", onLicense = null;\n  const sleep = ms => new Promise(r => setTimeout(r, ms));\n  const b64uToBytes = str => {\n    let t = str.replace(/-/g, \"+\").replace(/_/g, \"/\"); while (t.length % 4) t += \"=\";\n    const bin = atob(t), a = new Uint8Array(bin.length);\n    for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);\n    return a;\n  };\n  const genId = () => {\n    const A = \"ABCDEFGHJKLMNPQRSTUVWXYZ23456789\", r = crypto.getRandomValues(new Uint8Array(12));\n    let t = \"\";\n    for (let i = 0; i < 12; i++) { if (i && i % 4 === 0) t += \"-\"; t += A[r[i] % A.length]; }\n    return \"NOS-\" + t;\n  };\n  const verifyLicense = async (id, code) => {\n    try {\n      const m = /^NL1\\.(\\d{1,12})\\.([A-Za-z0-9_-]{80,100})$/.exec((code || \"\").trim());\n      if (!m || !id) return { ok: false, why: \"format\" };\n      const exp = +m[1];\n      if (exp && Date.now() > exp * 1000) return { ok: false, why: \"kedaluwarsa\" };\n      const key = await crypto.subtle.importKey(\"jwk\", PUBLIC_KEY, { name: \"ECDSA\", namedCurve: \"P-256\" }, false, [\"verify\"]);\n      const ok = await crypto.subtle.verify({ name: \"ECDSA\", hash: \"SHA-256\" }, key, b64uToBytes(m[2]),\n        new TextEncoder().encode(\"NOSLITE1|\" + id + \"|\" + exp));\n      return { ok, exp, why: ok ? \"\" : \"tidak cocok\" };\n    } catch (_) { return { ok: false, why: \"error\" }; }\n  };\n  // komunikasi dengan content.js (penyimpan Device ID & lisensi di penyimpanan ekstensi)\n  const brokerCall = (msg, timeout = 3000) => new Promise(resolve => {\n    const k = Math.random().toString(36).slice(2);\n    let done = false, tries = 0, timer = 0;\n    const finish = v => { if (done) return; done = true; document.removeEventListener(\"nos-lite-res\", onRes); clearInterval(timer); resolve(v); };\n    const onRes = e => { try { const d = JSON.parse(e.detail); if (d && d.k === k) finish(d); } catch (_) {} };\n    document.addEventListener(\"nos-lite-res\", onRes);\n    const send = () => {\n      if (done) return;\n      if (++tries > timeout / 250) return finish(null);\n      document.dispatchEvent(new CustomEvent(\"nos-lite-req\", { detail: JSON.stringify({ ...msg, k }) }));\n    };\n    send(); timer = setInterval(send, 250);\n  });\n  const setLicensed = (ok, exp) => { licensed = ok; licExp = ok ? exp : 0; applyMaster(); if (onLicense) onLicense(); };\n  const initLicense = async () => {\n    if (!LICENSE_REQUIRED) return;\n    let r = null;\n    for (let i = 0; i < 4; i++) { r = await brokerCall({ op: \"get\" }); if (r && r.id) break; await sleep(700); }\n    if (!(r && r.id)) {                                   // cadangan: simpan di localStorage halaman\n      let id = load(\"nfsu2NosLiteDev\"); if (!id) { id = genId(); save(\"nfsu2NosLiteDev\", id); }\n      r = { id, code: load(\"nfsu2NosLiteLic\") || \"\" };\n    }\n    devId = r.id;\n    if (r.code) { const v = await verifyLicense(devId, r.code); setLicensed(v.ok, v.exp); } else setLicensed(false, 0);\n  };\n  const activate = async code => {\n    const v = await verifyLicense(devId, code);\n    if (!v.ok) { say(v.why === \"kedaluwarsa\" ? \"Kode sudah kedaluwarsa\" : \"Kode salah / bukan untuk perangkat ini\"); return false; }\n    const res = await brokerCall({ op: \"setlic\", code: code.trim() });\n    if (!res) save(\"nfsu2NosLiteLic\", code.trim());\n    setLicensed(true, v.exp); say(\"Lisensi aktif\");\n    return true;\n  };\n\n  // ================= LOOP CHEAT (hanya jalan kalau UTAMA = ON) =================\n  let iv = 0, boostBase = 0, boostArmed = false, lastT = performance.now();\n  const accelAt = v => 35 + 1.0 * v;            // m/s^2; v dalam m/s (lebih tenaga di kecepatan tinggi)\n\n  const tickFn = () => {\n    if (!licensed) return;\n    if (licExp && Date.now() > licExp * 1000) { setLicensed(false, 0); return; }\n    const nowT = performance.now();\n    const dt = Math.min(0.05, Math.max(0.004, (nowT - lastT) / 1000));   // waktu NYATA antar tick (timer iOS bisa telat)\n    lastT = nowT;\n    const g = get();\n    if (!g) return;\n    const { u, f32, c } = g, n = c + CAR_NOS;\n    const gt = u[G_TICK >> 2];\n    if (S.limit && patchedFor !== c) applyLimit(u, f32, c);\n\n    if (S.boost) {\n      const up = [f32[(c + 0xB0) >> 2], f32[(c + 0xB4) >> 2], f32[(c + 0xB8) >> 2]];\n      const ul = Math.hypot(up[0], up[1], up[2]);\n      if (ul > 0.5 && ul < 1.5) {\n        if (!upAvg) upAvg = [up[0] / ul, up[1] / ul, up[2] / ul];\n        else for (let i = 0; i < 3; i++) upAvg[i] += (up[i] / ul - upAvg[i]) * 0.003;\n      }\n    }\n\n    // NOS Unlimited\n    if (S.unl) {\n      const max = getMaxNos(u, c);\n      u[(n + 0x41C) >> 2] = max;\n      const s = u[(n + 0x420) >> 2];\n      if (s && s !== 0x7fffffff) u[(n + 0x420) >> 2] = gt;\n    } else if (S.refill) {\n      // NOS Auto Refill: isi penuh otomatis begitu tinggal <= 25%\n      const max = getMaxNos(u, c);\n      if (u[(n + 0x41C) >> 2] <= max * 0.25) u[(n + 0x41C) >> 2] = max;\n    }\n\n    // NOS Boost (+ slider km/h)\n    if (S.boost) {\n      const max = getMaxNos(u, c);\n      u[(n + 0x414) >> 2] = max;\n      u[(n + 0x41C) >> 2] = max;\n      u[(n + 0x420) >> 2] = gt || 1;\n\n      if (!boostArmed) { boostBase = hspeedOf(u, f32, c); boostArmed = true; }\n      const w = wUpVec();\n      const rb = rbOf(u, c);\n      const fwd = [f32[(c + 0x90) >> 2], f32[(c + 0x94) >> 2], f32[(c + 0x98) >> 2]];\n      const up = [f32[(c + 0xB0) >> 2], f32[(c + 0xB4) >> 2], f32[(c + 0xB8) >> 2]];\n      const h = horiz(fwd, w), hl = Math.hypot(h[0], h[1], h[2]);\n      const upright = dot(up, w);\n      const v = velOf(u, f32, c);\n      const curH = Math.hypot(...horiz(v, w));\n      const target = boostBase + S.kmh / 3.6;\n      if (upright > 0.5 && hl > 0.3 && curH < target) {\n        const dv = Math.min(target - curH, accelAt(curH) * dt);\n        const dir = [h[0] / hl, h[1] / hl, h[2] / hl];\n        if (rb) {\n          const mass = massOf(u, f32, c);\n          for (let i = 0; i < 3; i++) {\n            f32[(rb + 0xA0 + 4 * i) >> 2] = v[i] + dir[i] * dv;\n            f32[(rb + 0x70 + 4 * i) >> 2] += dir[i] * dv * mass;\n          }\n          for (let i = 0; i < 3; i++) f32[(c + 0x70 + 4 * i) >> 2] = f32[(rb + 0xA0 + 4 * i) >> 2];\n        } else {\n          for (let i = 0; i < 3; i++) f32[(c + 0x70 + 4 * i) >> 2] += dir[i] * dv;\n        }\n      }\n      const ns = speedOf(u, f32, c);\n      f32[(c + 0x42C) >> 2] = ns;\n      f32[(c + 0x430) >> 2] = ns;\n    } else {\n      boostArmed = false;\n    }\n  };\n\n  const applyMaster = () => {\n    clearInterval(iv); iv = 0; boostArmed = false;\n    if (S.master && licensed) iv = setInterval(tickFn, 8);   // OFF = tidak ada interval, tidak ada tulisan ke memori\n  };\n\n  // ================= UI =================\n  let ui = null, retired = false, panelOpen = false;\n  const NO_CHILDREN = /^(CANVAS|VIDEO|IMG|IFRAME|EMBED|OBJECT|INPUT|SELECT|TEXTAREA|BUTTON)$/;\n  const LOGO = 48, PW = 176;\n\n  const popover = (el) => {\n    el.setAttribute(\"popover\", \"manual\");\n    el.setAttribute(\"translate\", \"no\");\n    el.classList.add(\"notranslate\");\n  };\n  const place = el => {\n    const fs = document.fullscreenElement || document.webkitFullscreenElement;\n    const host = fs && !NO_CHILDREN.test(fs.tagName) ? fs : document.body;\n    if (el.parentNode !== host) host.appendChild(el);\n    try { if (el.matches(\":popover-open\")) el.hidePopover(); el.showPopover(); } catch (_) {}\n  };\n\n  const buildUI = () => {\n    if (ui || retired || !document.body) return;\n    ui = {};\n    const base = \"position:fixed;inset:auto;margin:0;overflow:visible;z-index:2147483647;\" +\n      \"font:italic 700 13px \\\"Arial Narrow\\\",\\\"Helvetica Neue\\\",Helvetica,Arial,sans-serif;color:#e8e6cf;-webkit-user-select:none;user-select:none;\";\n\n    // --- logo bulat ---\n    const logo = document.createElement(\"div\");\n    popover(logo);\n    logo.textContent = \"NOS\";\n    logo.style.cssText = base + \"padding:0;border:2px solid #d6d4a2;width:\" + LOGO + \"px;height:\" + LOGO + \"px;\" +\n      \"border-radius:50%;background:#0d0d0b;color:#d2ea3a;font-weight:700;font-size:14px;line-height:\" + (LOGO - 4) + \"px;\" +\n      \"text-align:center;touch-action:none;cursor:grab;box-shadow:inset 0 0 0 3px #0d0d0b,inset 0 0 0 4px #6f6e52,0 0 10px rgba(0,0,0,.7);display:block;\";\n    ui.logo = logo;\n\n    // posisi tersimpan sebagai rasio viewport, supaya aman saat rotasi/resize\n    const saved = load(\"nfsu2NosLitePos\") || { fx: 0.92, fy: 0.4 };\n    let pos = { x: 0, y: 0 };\n    const clamp = p => ({\n      x: Math.max(0, Math.min(innerWidth - LOGO, p.x)),\n      y: Math.max(0, Math.min(innerHeight - LOGO, p.y))\n    });\n    const fromRatio = () => clamp({ x: saved.fx * (innerWidth - LOGO), y: saved.fy * (innerHeight - LOGO) });\n    const applyPos = () => { logo.style.left = pos.x + \"px\"; logo.style.top = pos.y + \"px\"; positionPanel(); };\n    const savePos = () => {\n      saved.fx = innerWidth > LOGO ? pos.x / (innerWidth - LOGO) : 0;\n      saved.fy = innerHeight > LOGO ? pos.y / (innerHeight - LOGO) : 0;\n      save(\"nfsu2NosLitePos\", { fx: saved.fx, fy: saved.fy });\n    };\n\n    // --- panel ---\n    const panel = document.createElement(\"div\");\n    popover(panel);\n    panel.style.cssText = base + \"width:\" + PW + \"px;box-sizing:border-box;padding:7px;border:2px solid #d6d4a2;border-radius:12px;max-height:calc(100vh - 8px);overflow:auto;\" +\n      \"background:#0d0d0b;box-shadow:inset 0 0 0 3px #0d0d0b,inset 0 0 0 4px #6f6e52,0 0 14px rgba(0,0,0,.7);display:none;\";\n    ui.panel = panel;\n\n    const btn = (label) => {\n      const b = document.createElement(\"button\");\n      b.type = \"button\";\n      b.style.cssText = \"display:flex;justify-content:space-between;align-items:center;width:100%;box-sizing:border-box;margin:0 0 3px;padding:5px 8px;\" +\n        \"border-radius:3px;border:1px solid transparent;background:#3a3a37;color:#e8e6cf;font:italic 700 11px \\\"Arial Narrow\\\",\\\"Helvetica Neue\\\",Helvetica,Arial,sans-serif;touch-action:manipulation;\";\n      const l = document.createElement(\"span\"); l.textContent = label;\n      const s = document.createElement(\"span\");\n      b.append(l, s); b.state = s;\n      return b;\n    };\n    const paintBtn = (b, on, dim) => {\n      b.state.textContent = on ? \"ON\" : \"OFF\";\n      b.state.style.color = on ? \"#d2ea3a\" : \"#9b9985\";\n      b.style.background = on ? \"#2f4716\" : \"#3a3a37\";\n      b.style.opacity = dim ? \"0.45\" : \"1\";\n    };\n\n    // kotak aktivasi lisensi (hanya tampil kalau perangkat belum aktif)\n    const licBox = document.createElement(\"div\");\n    licBox.style.cssText = \"display:none;margin:0 0 4px;\";\n    const licTitle = document.createElement(\"div\");\n    licTitle.textContent = \"Perangkat belum aktif\";\n    licTitle.style.cssText = \"color:#e3c653;font-size:11px;margin-bottom:3px;\";\n    const licHint = document.createElement(\"div\");\n    licHint.textContent = \"Kirim Device ID ke penjual, lalu tempel kode lisensinya.\";\n    licHint.style.cssText = \"color:#bdbba4;font-size:9px;font-weight:400;margin-bottom:4px;\";\n    const licId = document.createElement(\"div\");\n    licId.style.cssText = \"-webkit-user-select:text;user-select:text;font:700 11px ui-monospace,Menlo,monospace;color:#d2ea3a;background:#1b1b18;border-radius:3px;padding:5px;margin:0 0 4px;word-break:break-all;text-align:center;\";\n    const bCopy = btn(\"Salin Device ID\");\n    const licInput = document.createElement(\"input\");\n    licInput.type = \"text\"; licInput.placeholder = \"Tempel kode lisensi\";\n    licInput.autocapitalize = \"off\"; licInput.autocomplete = \"off\"; licInput.spellcheck = false;\n    licInput.style.cssText = \"-webkit-user-select:text;user-select:text;width:100%;box-sizing:border-box;margin:0 0 4px;padding:6px;border-radius:3px;border:1px solid #6f6e52;background:#1b1b18;color:#e8e6cf;font:12px ui-monospace,Menlo,monospace;\";\n    for (const t of [\"keydown\", \"keyup\", \"keypress\"]) licInput.addEventListener(t, e => e.stopPropagation());\n    const bAct = btn(\"Aktifkan\");\n    bAct.style.background = \"#2f4716\"; bAct.style.borderColor = \"#a8c93a\";\n    licBox.append(licTitle, licHint, licId, bCopy, licInput, bAct);\n\n    const master = btn(\"UTAMA\");\n    master.style.padding = \"6px 8px\"; master.style.fontSize = \"12px\"; master.style.borderColor = \"#d2ea3a\";\n    const bRefill = btn(\"Nos Auto Refill\");\n    const bUnl = btn(\"Nos Unlimited\");\n    const bBoost = btn(\"Nos Boost\");\n    const bLimit = btn(\"Lepas Batas Speed\");\n    const bScan = btn(\"Cari Mobil (scan)\");\n    bScan.state.textContent = \"▶\"; bScan.state.style.color = \"#d2ea3a\";\n    bScan.style.background = \"#2f4716\"; bScan.style.borderColor = \"#a8c93a\"; bScan.style.display = \"none\";\n    const bMoney = btn(\"Tambah Uang\");\n    bMoney.state.textContent = \"+999.999.999\";\n    bMoney.state.style.color = \"#d2ea3a\";\n    bMoney.style.background = \"#2f4716\"; bMoney.style.borderColor = \"#a8c93a\"; bMoney.style.marginTop = \"3px\";\n\n    const sliderWrap = document.createElement(\"div\");\n    sliderWrap.style.cssText = \"margin:2px 0 4px;\";\n    const sLabel = document.createElement(\"div\");\n    sLabel.style.cssText = \"display:flex;justify-content:space-between;color:#d2ea3a;font-size:10px;margin-bottom:2px;\";\n    const sName = document.createElement(\"span\"); sName.textContent = \"Energi NOS\";\n    const sVal = document.createElement(\"span\");\n    sLabel.append(sName, sVal);\n    const range = document.createElement(\"input\");\n    range.type = \"range\"; range.min = KMH_MIN; range.max = KMH_MAX; range.step = KMH_STEP;\n    range.style.cssText = \"width:100%;height:22px;margin:0;touch-action:pan-x;accent-color:#d2ea3a;\";\n    sliderWrap.append(sLabel, range);\n\n    const stat = document.createElement(\"div\");\n    stat.style.cssText = \"white-space:pre-wrap;font:9px/1.3 ui-monospace,Menlo,monospace;color:#e3c653;border-top:1px solid #4a4a42;padding-top:4px;\";\n\n    const cheatEls = [master, bRefill, bUnl, bBoost, bLimit, sliderWrap, bMoney];\n    panel.append(licBox, master, bRefill, bUnl, bBoost, bLimit, sliderWrap, bMoney, bScan, stat);\n\n    const refresh = () => {\n      const locked = LICENSE_REQUIRED && !licensed;\n      licBox.style.display = locked ? \"block\" : \"none\";\n      licId.textContent = devId || \"memuat ID...\";\n      for (const e of cheatEls) e.style.display = locked ? \"none\" : (e === sliderWrap ? \"block\" : \"flex\");\n      const dim = !S.master;\n      paintBtn(master, S.master, false);\n      paintBtn(bRefill, S.refill, dim);\n      paintBtn(bUnl, S.unl, dim);\n      paintBtn(bBoost, S.boost, dim);\n      paintBtn(bLimit, S.limit, dim);\n      sVal.textContent = \"+\" + S.kmh + \" km/h\";\n        if (S.limit && limText) t += \"\\n\" + limText;\n      if (document.activeElement !== range) range.value = S.kmh;\n      range.disabled = dim; sliderWrap.style.opacity = dim ? \"0.45\" : \"1\";\n      bMoney.style.opacity = dim ? \"0.45\" : \"1\";\n    };\n    const tap = (b, fn) => b.addEventListener(\"click\", e => { e.preventDefault(); e.stopPropagation(); fn(); persist(); refresh(); });\n    tap(master, () => { S.master = !S.master; applyMaster(); if (!S.master) restoreLimit(); });\n    tap(bCopy, async () => {\n      try { await navigator.clipboard.writeText(devId); say(\"Device ID disalin\"); }\n      catch (_) {\n        try { const r = document.createRange(); r.selectNodeContents(licId); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); document.execCommand(\"copy\"); say(\"Device ID disalin\"); }\n        catch (__) { say(\"Tahan teks ID lalu salin manual\"); }\n      }\n      ui.paintStatus();\n    });\n    tap(bAct, () => activate(licInput.value).then(ok => { if (ok) licInput.value = \"\"; refresh(); ui.paintStatus(); }));\n    tap(bScan, () => { scanForCar(); ui.paintStatus(); });\n    tap(bLimit, () => { if (S.master) { S.limit = !S.limit; if (!S.limit) restoreLimit(); } });\n    tap(bRefill, () => { if (S.master) S.refill = !S.refill; });\n    tap(bUnl, () => { if (S.master) S.unl = !S.unl; });\n    tap(bMoney, () => { addMoney(); ui.paintStatus(); });\n    tap(bBoost, () => { if (S.master) { S.boost = !S.boost; boostArmed = false; } });\n    range.addEventListener(\"input\", () => { S.kmh = snapKmh(range.value); sVal.textContent = \"+\" + S.kmh + \" km/h\"; persist(); });\n    ui.refresh = refresh;\n\n    // --- status / diagnostik ---\n    const mb = v => (v / 1048576).toFixed(v >= 1048576 * 10 ? 0 : 1) + \" MiB\";\n    ui.paintStatus = () => {\n      let t, g, color = \"#e3c653\", showScan = false;\n      if (LICENSE_REQUIRED && !licensed) { t = devId ? \"BELUM AKTIF · butuh lisensi\" : \"Memuat Device ID...\"; color = \"#e3c653\"; }\n      else if (!S.master) { t = \"UTAMA OFF · cheat berhenti\"; color = \"#e8836b\"; }\n      else if ((g = get())) {\n        color = \"#d2ea3a\";\n        t = \"TERHUBUNG · \" + mb(buf.byteLength) + \" · \" + Math.round(speedOf(g.u, g.f32, g.c) * 3.6) + \" km/h\";\n      } else {\n        t = (cands.length ? \"MEMORI TERTANGKAP, mobil belum valid\\n(masuk free roam/balapan dulu)\" : \"Menunggu memori game\") +\n          \"\\nFrame: \" + (window === window.top ? \"top\" : \"iframe\") + \" · world: main\" +\n          \"\\nHook: \" + (installed.length ? installed.length + \" aktif\" : \"TIDAK ADA\") +\n          \"\\nPanggilan: gpu \" + stats.gpu + \" · gl \" + stats.gl + \" · wasm \" + stats.wasm +\n          \"\\nBuffer terbesar: \" + mb(stats.maxSeen) + \" · kandidat \" + cands.length +\n          (errors.length ? \"\\nError hook: \" + errors.length : \"\") +\n          (cands.length && lastFail.length ? \"\\nRantai mobil: \" + lastFail.slice(0, 3).map(f => \"0x\" + f[0].toString(16) + \":s\" + f[1]).join(\" \") : \"\");\n        showScan = cands.length > 0;\n      }\n      if (scanState) { t = \"Scan memori: \" + Math.round(100 * (scanState.pos - scanState.start) / Math.max(1, scanState.end - scanState.start)) + \"%\\n\" + t; }\n      bScan.firstChild.textContent = scanDeepNext ? \"Scan penuh (berisiko)\" : \"Cari Mobil (scan)\";\n      const wantScan = showScan && S.master && licensed && !scanState ? \"flex\" : \"none\";\n      if (bScan.style.display !== wantScan) { bScan.style.display = wantScan; positionPanel(); }\n      if (performance.now() < toastUntil) t = \"» \" + toastMsg + \"\\n\" + t;\n      stat.style.color = color;\n      stat.textContent = t;\n    };\n\n    // --- posisi panel dekat logo ---\n    function positionPanel() {\n      if (!panelOpen) return;\n      const w = PW, h = Math.min(panel.offsetHeight || 220, innerHeight - 8), g = 8;\n      const clampY = y => Math.max(4, Math.min(innerHeight - h - 4, y));\n      let x, y;\n      if (pos.x + LOGO + g + w <= innerWidth - 4) { x = pos.x + LOGO + g; y = clampY(pos.y); }          // kanan logo\n      else if (pos.x - g - w >= 4) { x = pos.x - g - w; y = clampY(pos.y); }                           // kiri logo\n      else {                                                                                            // layar sempit: atas/bawah\n        x = Math.max(4, Math.min(innerWidth - w - 4, pos.x + LOGO / 2 - w / 2));\n        y = pos.y + LOGO + g + h <= innerHeight - 4 ? pos.y + LOGO + g : Math.max(4, pos.y - h - g);\n      }\n      panel.style.left = x + \"px\"; panel.style.top = y + \"px\";\n    }\n    const setPanel = on => {\n      panelOpen = on;\n      if (on) { panel.style.display = \"block\"; refresh(); ui.paintStatus(); place(panel); positionPanel(); place(logo); }\n      else { panel.style.display = \"none\"; try { if (panel.matches(\":popover-open\")) panel.hidePopover(); } catch (_) {} }\n    };\n\n    // --- drag logo ---\n    let drag = null;\n    logo.addEventListener(\"pointerdown\", e => {\n      drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y, moved: false };\n      try { logo.setPointerCapture(e.pointerId); } catch (_) {}\n      logo.style.cursor = \"grabbing\";\n      e.preventDefault(); e.stopPropagation();\n    });\n    logo.addEventListener(\"pointermove\", e => {\n      if (!drag || e.pointerId !== drag.id) return;\n      const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;\n      if (!drag.moved && Math.hypot(dx, dy) < 6) return;\n      drag.moved = true;\n      pos = clamp({ x: drag.ox + dx, y: drag.oy + dy });\n      applyPos();\n      e.preventDefault(); e.stopPropagation();\n    });\n    const endDrag = (e, cancelled) => {\n      if (!drag || e.pointerId !== drag.id) return;\n      const d = drag; drag = null;\n      try { logo.releasePointerCapture(e.pointerId); } catch (_) {}\n      logo.style.cursor = \"grab\";\n      e.preventDefault(); e.stopPropagation();\n      if (d.moved) savePos();\n      else if (!cancelled) setPanel(!panelOpen);\n    };\n    logo.addEventListener(\"pointerup\", e => endDrag(e, false));\n    logo.addEventListener(\"pointercancel\", e => endDrag(e, true));\n    for (const t of [\"click\", \"touchstart\", \"touchend\", \"mousedown\"]) logo.addEventListener(t, e => e.stopPropagation());\n    for (const t of [\"pointerdown\", \"pointerup\", \"click\", \"touchstart\", \"touchend\", \"mousedown\"]) panel.addEventListener(t, e => e.stopPropagation());\n\n    document.body.append(logo, panel);\n    pos = fromRatio();\n    logo.style.left = pos.x + \"px\"; logo.style.top = pos.y + \"px\";\n    place(logo);\n    refresh();\n\n    const refit = () => {\n      pos = fromRatio(); applyPos();\n      place(logo); if (panelOpen) { place(panel); positionPanel(); place(logo); }\n    };\n    addEventListener(\"resize\", refit);\n    addEventListener(\"orientationchange\", () => setTimeout(refit, 250));\n    addEventListener(\"fullscreenchange\", refit);\n    addEventListener(\"webkitfullscreenchange\", refit);\n    onLicense = () => { refresh(); ui.paintStatus(); positionPanel(); };\n    ui.statusTimer = setInterval(() => { if (panelOpen) ui.paintStatus(); }, 300);\n  };\n\n  const retireUI = () => {\n    retired = true;\n    if (ui) { clearInterval(ui.statusTimer); ui.logo.remove(); ui.panel.remove(); ui = null; }\n    clearInterval(iv); iv = 0;\n  };\n\n  // ================= START =================\n  const isTop = window === window.top;\n  const whenBody = fn => {\n    if (document.body) return fn();\n    const t = setInterval(() => { if (document.body) { clearInterval(t); fn(); } }, 50);\n    document.addEventListener(\"DOMContentLoaded\", () => { clearInterval(t); fn(); }, { once: true });\n  };\n\n  if (isTop) {\n    // frame atas: UI langsung tampil; mundur kalau iframe game ternyata yang menangkap memori\n    whenBody(buildUI);\n    addEventListener(\"message\", e => {\n      if (e.data && e.data.__nosLite === \"owner\" && e.source !== window) retireUI();\n    });\n  } else {\n    // iframe: UI hanya muncul bila iframe ini yang menangkap memori game\n    onCapture = () => {\n      onCapture = null;\n      whenBody(() => { buildUI(); try { window.top.postMessage({ __nosLite: \"owner\" }, \"*\"); } catch (_) {} });\n    };\n  }\n  applyMaster();\n  initLicense();\n  console.log(\"[NOS Lite] aktif · hook:\", installed.join(\", \") || \"tidak ada\", errors.length ? \"· error: \" + errors.join(\" | \") : \"\");\n\n  window.__nosLite = {\n    addMoney,\n    lic: { required: LICENSE_REQUIRED, ok: () => licensed, id: () => devId, activate },\n    scanForCar,\n    diagnostics: () => ({ connected: !!get(), source: memorySource, base: activeBase, stats: { ...stats },\n      candidates: cands.map(x => ({ bytes: x.memory.buffer.byteLength, source: x.source })), hooks: installed.slice(), errors: errors.slice() })\n  };\n})();\n", "popup.html": "<!doctype html>\n<html lang=\"id\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>NFSU2 NOS Lite<\/title>\n<style>\n:root{color-scheme:dark}\nbody{margin:0;padding:16px;width:280px;background:#120d1b;color:#f5edff;font:14px -apple-system,BlinkMacSystemFont,sans-serif}\nh1{font-size:17px;margin:0 0 8px;color:#d8b4fe}\np{line-height:1.45;color:#d1c5dc;margin:8px 0}\n.card{border:1px solid #65418a;border-radius:12px;padding:12px;background:#21152e}\n.small{font-size:12px;color:#ad9dbb}\n<\/style><\/head><body>\n<h1>NFSU2 NOS Lite<\/h1>\n<div class=\"card\">\n<p><strong>Ekstensi terpasang.<\/strong><\/p>\n<p>Buka nfsu2.xyz, lalu ketuk logo bulat <b>NOS<\/b>. Geser logo untuk memindahkannya.<\/p>\n<p>Tombol <b>UTAMA<\/b> OFF = semua cheat berhenti.<\/p>\n<p>Belum aktif? Salin <b>Device ID<\/b> di panel NOS, kirim ke penjual, lalu tempel kode lisensinya.<\/p>\n<\/div>\n<p class=\"small\">Kalau status tetap \"Menunggu memori\", baca baris diagnostik di panel dan kirim ke pembuat.<\/p>\n<\/body><\/html>\n", "README.txt": "NFSU2 NOS Lite v1.7.1\n\nPASANG: Orion > Settings > Extensions > import ZIP, aktifkan, buka nfsu2.xyz, reload.\nAKTIVASI (versi berlisensi): ketuk logo NOS > salin Device ID > kirim ke penjual >\ntempel kode lisensi dari penjual > Aktifkan. Kode hanya berlaku untuk 1 perangkat itu.\nPindah HP / pasang ulang ekstensi = Device ID baru, minta kode baru ke penjual.\n"};
+const VERSION = "1.7.1";
+const $ = id => document.getElementById(id);
+const LS = {
+  get(k){ try { return localStorage.getItem(k); } catch (_) { return null; } },
+  set(k, v){ try { localStorage.setItem(k, v); return localStorage.getItem(k) === v; } catch (_) { return false; } }
+};
+let keys = null;
+const secure = !!(window.crypto && crypto.getRandomValues);
+if (!secure) $("secbanner").style.display = "block";
+
+const copyText = async (text, el) => {
+  try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+  try { el.removeAttribute("readonly"); el.select(); el.setSelectionRange(0, 99999); const ok = document.execCommand("copy"); el.setAttribute("readonly", ""); return ok; } catch (_) { return false; }
+};
+const loadKeys = () => { try { const s = LS.get("pabrik.keys"); keys = s ? JSON.parse(s) : null; } catch (_) { keys = null; } };
+const showKeys = () => {
+  if (keys) {
+    $("keystate").innerHTML = '<span class="ok">Kunci siap.</span> Sidik: ' + keys.pub.x.slice(0, 10) + "…";
+    $("btnGen").textContent = "Buat kunci baru (menimpa yang lama!)";
+    $("btnGen").className = "warn";
+    $("backup").value = JSON.stringify(keys); $("backupBox").style.display = "block";
+  } else {
+    $("keystate").innerHTML = '<span class="warnc">Belum ada kunci.</span> Tekan tombol di bawah.';
+    $("btnGen").textContent = "Buat kunci baru"; $("btnGen").className = "";
+    $("backupBox").style.display = "none";
+  }
+};
+const saveKeys = () => {
+  const ok = LS.set("pabrik.keys", JSON.stringify(keys));
+  if (!ok) alert("Penyimpanan browser tidak tersedia di sini. SALIN cadangan kunci sekarang dan simpan baik-baik.");
+};
+$("btnGen").onclick = async () => {
+  if (!secure) return alert("Butuh secure context (lihat peringatan di atas).");
+  if (keys && !confirm("Kunci lama akan DITIMPA. Kode lisensi dan ZIP yang sudah dijual tidak akan cocok lagi dengan kunci baru. Lanjut?")) return;
+  keys = await PF.genKeyPair(); saveKeys(); showKeys();
+  alert("Kunci dibuat. Salin dan simpan CADANGAN KUNCI sekarang.");
+};
+$("btnCopyBackup").onclick = async () => { $("btnCopyBackup").textContent = (await copyText($("backup").value, $("backup")) ? "Tersalin ✓" : "Salin manual dari kotak"); };
+$("btnRestore").onclick = () => {
+  try {
+    const k = JSON.parse($("restore").value.trim());
+    if (!k.priv || !k.priv.d || !k.pub || !k.pub.x || !k.pub.y) throw 0;
+    keys = { priv: k.priv, pub: { kty: k.pub.kty, crv: k.pub.crv, x: k.pub.x, y: k.pub.y, ext: true } };
+    saveKeys(); showKeys(); $("restore").value = ""; alert("Kunci dipulihkan.");
+  } catch (_) { alert("Cadangan tidak valid."); }
+};
+$("btnBuild").onclick = () => {
+  if (!keys) return alert("Buat atau pulihkan kunci dulu.");
+  try {
+    const blob = PF.buildExtension(getTemplate(), keys.pub);
+    const url = URL.createObjectURL(blob), name = "NFSU2-NOS-Lite-v" + versionOf(getTemplate()) + "-BERLISENSI.zip";
+    const a = document.createElement("a"); a.href = url; a.download = name; a.className = "dl"; a.textContent = "Kalau unduhan tidak mulai, ketuk di sini: " + name;
+    $("buildout").innerHTML = ""; $("buildout").appendChild(a); a.click();
+  } catch (e) { alert("Gagal membangun: " + e.message); }
+};
+const renderLog = () => {
+  let L = []; try { L = JSON.parse(LS.get("pabrik.log") || "[]"); } catch (_) {}
+  $("log").textContent = L.length ? L.slice().reverse().slice(0, 30).map(x => x.t + "  " + x.id + "  " + (x.days > 0 ? x.days + " hari" : "selamanya")).join("\n") : "(kosong)";
+};
+$("btnLic").onclick = async () => {
+  if (!keys) return alert("Buat atau pulihkan kunci dulu.");
+  try {
+    const days = Math.max(0, parseFloat($("days").value) || 0);
+    const r = await PF.makeLicense(keys.priv, $("devid").value, days);
+    $("code").value = r.code; $("licout").style.display = "block";
+    let L = []; try { L = JSON.parse(LS.get("pabrik.log") || "[]"); } catch (_) {}
+    L.push({ t: new Date().toLocaleString("id-ID"), id: r.id, days }); LS.set("pabrik.log", JSON.stringify(L.slice(-200))); renderLog();
+  } catch (e) { alert(e.message); }
+};
+$("btnCopyCode").onclick = async () => { $("btnCopyCode").textContent = (await copyText($("code").value, $("code")) ? "Tersalin ✓" : "Salin manual dari kotak"); };
+const MARK_TXT = "const PUBLIC_KEY = null; /*__PUBLIC_KEY__*/";
+const readZip = async buf => {
+  const dv = new DataView(buf), dec = new TextDecoder();
+  let eocd = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("file bukan ZIP");
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const out = {};
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error("struktur ZIP rusak");
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true), elen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const lho = dv.getUint32(p + 42, true);
+    const name = dec.decode(new Uint8Array(buf, p + 46, nlen));
+    p += 46 + nlen + elen + clen;
+    if (name.endsWith("/")) continue;
+    const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
+    const raw = new Uint8Array(buf, start, csize);
+    let data;
+    if (method === 0) data = raw;
+    else if (method === 8) {
+      if (typeof DecompressionStream === "undefined") throw new Error("browser ini tidak mendukung dekompresi, pakai Chrome/Edge");
+      data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+    } else throw new Error("kompresi ZIP tidak didukung");
+    out[name.split("/").pop()] = dec.decode(data);
+  }
+  return out;
+};
+const validateTpl = files => {
+  for (const r of ["manifest.json", "content.js", "trainer.js", "popup.html", "README.txt"])
+    if (!files[r]) return "file " + r + " tidak ada di dalam ZIP";
+  const t = files["trainer.js"];
+  if (t.includes("const PUBLIC_KEY = {")) return "ZIP ini sudah berlisensi (kunci sudah tertanam). Upload ZIP trainer yang belum dikunci.";
+  if (!t.includes(MARK_TXT)) return "trainer.js tidak punya penanda kunci, jadi ZIP tidak bisa dikunci.";
+  try { new Function(t); new Function(files["content.js"]); } catch (e) { return "ada error sintaks JavaScript: " + e.message; }
+  try { JSON.parse(files["manifest.json"]); } catch (_) { return "manifest.json tidak valid"; }
+  return "";
+};
+const getTemplate = () => { try { const s = LS.get("pabrik.template"); if (s) return JSON.parse(s).files; } catch (_) {} return DEFAULT_TEMPLATE; };
+const versionOf = t => { try { return JSON.parse(t["manifest.json"]).version; } catch (_) { return "?"; } };
+const showVer = () => {
+  const custom = !!LS.get("pabrik.template");
+  $("tplstate").innerHTML = 'Versi trainer aktif: <b class="ok">' + versionOf(getTemplate()) + '</b> ' + (custom ? "(hasil update)" : "(bawaan)");
+  $("btnUndo").style.display = LS.get("pabrik.templateBackup") ? "block" : "none";
+};
+$("upfile").onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const files = await readZip(await f.arrayBuffer());
+    const err = validateTpl(files);
+    if (err) return alert("Ditolak: " + err);
+    const newV = versionOf(files), oldV = versionOf(getTemplate());
+    if (!confirm("Pasang trainer v" + newV + " menggantikan v" + oldV + "?")) return;
+    const cur = LS.get("pabrik.template") || "DEFAULT";
+    LS.set("pabrik.templateBackup", cur);
+    if (!LS.set("pabrik.template", JSON.stringify({ files }))) return alert("Penyimpanan browser tidak tersedia. Update dibatalkan.");
+    showVer();
+    alert("Trainer v" + newV + " terpasang. Sekarang tekan Bangun & unduh ZIP.");
+  } catch (err) { alert("Gagal membaca ZIP: " + err.message); }
+  finally { e.target.value = ""; }
+};
+$("btnUndo").onclick = () => {
+  const b = LS.get("pabrik.templateBackup");
+  if (!b) return;
+  const cur = LS.get("pabrik.template") || "DEFAULT";
+  if (b === "DEFAULT") { try { localStorage.removeItem("pabrik.template"); } catch (_) {} }
+  else LS.set("pabrik.template", b);
+  LS.set("pabrik.templateBackup", cur);
+  showVer();
+  alert("Versi dikembalikan. Bangun ZIP ulang kalau mau.");
+};
+loadKeys(); showKeys(); renderLog(); showVer();
+</script>
+</body></html>
